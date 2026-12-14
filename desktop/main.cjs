@@ -5,13 +5,15 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const APP_NAME = 'Nimsara Construction Desk';
+const FULL_ACCESS_PERMISSIONS = ['dashboard.read', 'customers.read', 'customers.write', 'catalog.read', 'catalog.write', 'stock.read', 'stock.write', 'stock.adjust', 'vehicles.read', 'vehicles.write', 'sales.read', 'sales.write', 'sales.void', 'payments.write', 'payments.reverse', 'expenses.read', 'expenses.write', 'reports.read', 'settings.read', 'settings.write', 'users.write', 'backup.write', 'account.write'];
 const PERMISSIONS = {
-  owner: ['dashboard.read', 'customers.read', 'customers.write', 'catalog.read', 'catalog.write', 'stock.read', 'stock.write', 'stock.adjust', 'vehicles.read', 'vehicles.write', 'sales.read', 'sales.write', 'sales.void', 'payments.write', 'payments.reverse', 'expenses.read', 'expenses.write', 'reports.read', 'settings.read', 'settings.write', 'users.write', 'backup.write', 'account.write'],
+  owner: FULL_ACCESS_PERMISSIONS,
+  developer: FULL_ACCESS_PERMISSIONS,
   manager: ['dashboard.read', 'customers.read', 'customers.write', 'catalog.read', 'catalog.write', 'stock.read', 'stock.write', 'stock.adjust', 'vehicles.read', 'vehicles.write', 'sales.read', 'sales.write', 'sales.void', 'payments.write', 'payments.reverse', 'expenses.read', 'expenses.write', 'reports.read', 'settings.read', 'account.write'],
   cashier: ['dashboard.read', 'customers.read', 'customers.write', 'catalog.read', 'stock.read', 'vehicles.read', 'sales.read', 'sales.write', 'payments.write', 'account.write'],
   dispatcher: ['dashboard.read', 'customers.read', 'catalog.read', 'stock.read', 'stock.write', 'vehicles.read', 'sales.read', 'sales.write', 'account.write']
 };
-const ROLE_NAMES = { owner: 'Owner', manager: 'Manager', cashier: 'Cashier', dispatcher: 'Dispatcher' };
+const ROLE_NAMES = { owner: 'Owner', developer: 'Developer', manager: 'Manager', cashier: 'Cashier', dispatcher: 'Dispatcher' };
 const MATERIALS = [
   ['34M', '3/4 Metal'],
   ['12M', '1/2 Metal'],
@@ -83,7 +85,7 @@ function initializeDatabase() {
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, display_name TEXT NOT NULL,
-        password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','manager','cashier','dispatcher')),
+        password_hash TEXT NOT NULL, password_salt TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','developer','manager','cashier','dispatcher')),
         active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS customers (
@@ -162,6 +164,29 @@ function initializeDatabase() {
     const insertProduct = db.prepare('INSERT OR IGNORE INTO products (id, sku, name, unit, price_cents, on_hand, reorder_level, active, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0, 0, 1, ?, ?)');
     for (const [sku, name] of MATERIALS) insertProduct.run(id(), sku, name, 'Cube', now(), now());
     db.exec('PRAGMA user_version = 1');
+  }
+  const currentVersion = db.prepare('PRAGMA user_version').get().user_version;
+  if (currentVersion < 2) {
+    if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0) {
+      const backupDir = path.join(userData, 'backups');
+      fs.mkdirSync(backupDir, { recursive: true });
+      writeEncryptedBackup(path.join(backupDir, `before-developer-role-${Date.now()}.nscbak`));
+    }
+    transaction(() => {
+      db.exec(`
+        CREATE TABLE users_v2 (
+          id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, display_name TEXT NOT NULL,
+          password_hash TEXT NOT NULL, password_salt TEXT NOT NULL,
+          role TEXT NOT NULL CHECK(role IN ('owner','developer','manager','cashier','dispatcher')),
+          active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+        );
+        INSERT INTO users_v2 (id, username, display_name, password_hash, password_salt, role, active, created_at)
+          SELECT id, username, display_name, password_hash, password_salt, role, active, created_at FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_v2 RENAME TO users;
+        PRAGMA user_version = 2;
+      `);
+    });
   }
 }
 function settingsObject() {
@@ -310,7 +335,7 @@ function registerIpc() {
     const address = text(args.address, 'Address', 250, true);
     const notes = text(args.notes, 'Notes', 1000, true);
     const current = args.id ? db.prepare('SELECT credit_limit_cents FROM customers WHERE id=? AND active=1').get(args.id) : null;
-    const credit = ['owner','manager'].includes(session.role) ? moneyCents(args.creditLimit ?? 0, 'Credit limit') : current?.credit_limit_cents ?? 0;
+    const credit = ['owner','developer','manager'].includes(session.role) ? moneyCents(args.creditLimit ?? 0, 'Credit limit') : current?.credit_limit_cents ?? 0;
     if (args.id) {
       db.prepare('UPDATE customers SET name=?,company=?,phone=?,address=?,credit_limit_cents=?,notes=?,updated_at=? WHERE id=? AND active=1').run(name, company, phone, address, credit, notes, now(), args.id);
       audit('UPDATE', 'customer', args.id, `Updated customer ${name}`);
@@ -430,7 +455,7 @@ function registerIpc() {
       if (!product) throw new Error('A product in this dispatch is no longer available.');
       const quantity = positive(item.quantity, `Quantity for ${product.name}`);
       const unitPrice = moneyCents(item.unitPrice, `Price for ${product.name}`, false);
-      if (!['owner','manager'].includes(session.role) && unitPrice !== product.price_cents) throw new Error(`Only an owner or manager can change the catalog price for ${product.name}.`);
+      if (!['owner','developer','manager'].includes(session.role) && unitPrice !== product.price_cents) throw new Error(`Only an owner, developer or manager can change the catalog price for ${product.name}.`);
       if (product.on_hand + 0.000001 < quantity) throw new Error(`Not enough ${product.name} in stock. Available: ${product.on_hand} ${product.unit}.`);
       const lineTotal = Math.round(unitPrice * quantity);
       subtotal += lineTotal;
@@ -438,7 +463,7 @@ function registerIpc() {
     });
     const discount = moneyCents(args.discount ?? 0, 'Discount');
     if (discount > subtotal) throw new Error('Discount cannot exceed the product total.');
-    if (discount > 0 && !['owner','manager'].includes(session.role)) throw new Error('Only an owner or manager can apply a discount.');
+    if (discount > 0 && !['owner','developer','manager'].includes(session.role)) throw new Error('Only an owner, developer or manager can apply a discount.');
     const settings = settingsObject();
     const taxPercent = Number(settings.taxPercent || 0);
     if (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100) throw new Error('Tax setting must be between 0 and 100%.');
@@ -617,7 +642,7 @@ function registerIpc() {
     const username = text(args.username, 'Username', 40).toLowerCase();
     const password = text(args.password, 'Temporary password', 200);
     const role = text(args.role, 'Role', 20);
-    if (!['manager','cashier','dispatcher'].includes(role)) throw new Error('Choose a staff role.');
+    if (!['developer','manager','cashier','dispatcher'].includes(role)) throw new Error('Choose a staff role.');
     if (!/^[a-z0-9._-]{3,40}$/.test(username)) throw new Error('Username must be 3–40 characters using letters, numbers, dots, underscores or hyphens.');
     if (password.length < 8) throw new Error('Use a temporary password with at least 8 characters.');
     const salt = crypto.randomBytes(16).toString('hex');

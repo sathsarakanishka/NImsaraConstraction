@@ -21,7 +21,7 @@ The installer is written to `release/`. It is a per-user NSIS installer and can 
 
 ## First sign-in
 
-On the first launch, create the owner account with a name, username and password. There is no default account or shared password. Use a unique password with at least eight characters. The owner can add separate staff accounts under **Settings → Staff accounts**.
+On the first launch, create the owner account with a name, username and password. There is no default password. Use a unique password with at least eight characters. The owner can add separate staff accounts under **Settings → Staff accounts**, including a separate **Developer** account with full access.
 
 The password is salted and hashed locally with scrypt. The main process enforces each role's permissions; the renderer does not get direct access to Node.js or SQLite.
 
@@ -51,6 +51,7 @@ Quantity is tracked in the unit selected for each product. The app does not conv
 | Role | Access |
 | --- | --- |
 | Owner | All records, staff, settings, backups and reversals |
+| Developer | Full access to records, staff, settings, backups and reversals |
 | Manager | Daily operations, product prices, expenses, reports and reversals |
 | Cashier | Customers, dispatches and payments |
 | Dispatcher | Dispatches, fleet, production and stock movements |
@@ -73,7 +74,7 @@ Backups use AES-256-GCM encryption with a key protected by Windows credential st
 
 - Business identity defaults use the name, LKR currency, Sri Lanka time zone, contact details, location and material names visible in the supplied card image. Confirm these under Settings before printing receipts.
 - No catalog prices, opening stock, tax rate, customers, vehicles, sales or staff are fabricated.
-- The app works offline on one Windows computer. Cloud sync, email delivery, update hosting and automatic in-app updates are not configured. No external account, server address or email credentials were supplied.
+- The app works offline on one Windows computer. Its database is currently local; online database sync, email delivery, update hosting and automatic in-app updates are not configured. A hosted database needs a provider project before the app can connect.
 - CSV files are not encrypted and should be handled as business records. The full-database backup format is encrypted.
 
 ## Project layout
