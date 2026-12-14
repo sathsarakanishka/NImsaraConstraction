@@ -1,6 +1,6 @@
 {
   "name": "nimsara-construction-desk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Offline business management for Nimsara Construction",
   "author": "Nimsara Construction",
@@ -23,6 +23,7 @@
   "build": {
     "appId": "lk.nimsaraconstruction.desk",
     "productName": "Nimsara Construction Desk",
+    "npmRebuild": false,
     "directories": {
       "output": "release"
     },

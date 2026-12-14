@@ -142,7 +142,6 @@
       const html = await pageHtml(state.page);
       if (currentLoad !== state.loadId) return;
       host.innerHTML = html;
-      bindPage(state.page, host);
       if (state.page === 'dispatch') renderCart();
     } catch (error) { if (currentLoad === state.loadId) { host.innerHTML = `${pageHeading(titleFor(state.page), 'A problem occurred while loading this section.')}<div class="panel">${emptyState('Could not load this section', error.message)}</div>`; } }
   }
